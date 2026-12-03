@@ -525,12 +525,22 @@ function renderMap(items: MapEventItem[]): void {
     const lat = item.latitude as number
     const lng = item.longitude as number
     const dateStr = formatDate(item.date, item.startTime)
-    const popup = `
-      <strong>${item.title}</strong><br>
-      ${dateStr}<br>
-      ${item.location ? `${item.location}<br>` : ""}
-      <a href="${item.url}" target="_blank" rel="noreferrer noopener">View event</a>
-    `
+    // Built as nodes, not an HTML string: titles and locations come from
+    // third-party sites and must render as text.
+    const popup = document.createElement("div")
+    const titleEl = document.createElement("strong")
+    titleEl.textContent = item.title
+    popup.append(titleEl, document.createElement("br"))
+    popup.append(dateStr, document.createElement("br"))
+    if (item.location) {
+      popup.append(item.location, document.createElement("br"))
+    }
+    const eventLink = document.createElement("a")
+    eventLink.href = item.url
+    eventLink.target = "_blank"
+    eventLink.rel = "noreferrer noopener"
+    eventLink.textContent = "View event"
+    popup.append(eventLink)
     L.marker([lat, lng]).bindPopup(popup).addTo(mapMarkers)
   }
 
