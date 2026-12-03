@@ -5,11 +5,13 @@ import "leaflet.markercluster/dist/MarkerCluster.Default.css"
 import { createElement, Moon, SlidersHorizontal, Sun, SunMoon, X } from "lucide"
 import { decode } from "he"
 import { LOCATION_SEE_LINK } from "../enrichment/venues"
+import { cityClock, isEarlierToday } from "./earlier-today"
 
 type EventItem = {
   title: string
   date: string
   startTime: string | null
+  endDate: string | null
   location: string | null
   city: string | null
   categories: string | null
@@ -94,6 +96,13 @@ let isMapLoading = false
 // header once this many share a (date, location) so dense venues (e.g.
 // Paradox Comics & Games on a Friday) don't dominate the list.
 const VENUE_GROUP_THRESHOLD = 3
+// Today's events that have already started collapse into one "Earlier today"
+// group once there are this many; a lone early event stays an ordinary row.
+const EARLIER_TODAY_THRESHOLD = 2
+const EARLIER_TODAY_SUMMARY_TITLES = 3
+// How many rows the last render put in that group, to tell when the clock
+// has moved enough to regroup a tab that was left open.
+let renderedEarlierCount = 0
 const expandedVenueGroups = new Set<string>()
 const venueGroupRefs = new Map<
   string,
@@ -106,6 +115,7 @@ const venueGroupRefs = new Map<
 // index.html double as the same fallback.
 const cityUi = {
   htmlTitle: "Fargoings | Goings-On in Fargo",
+  timeZone: "America/Chicago",
   map: {
     center: [46.877, -96.789] as [number, number],
     // Desktop feels better slightly zoomed out so the whole metro fits
@@ -123,6 +133,7 @@ const cityConfigReady: Promise<void> = fetch("/api/config", {
     if (!config) return
     cityUi.htmlTitle = config.branding.htmlTitle
     cityUi.map = config.map
+    if (config.timeZone) cityUi.timeZone = config.timeZone
     document.title = config.branding.htmlTitle
     const siteTitleEl = document.getElementById("siteTitle")
     if (siteTitleEl) {
@@ -967,18 +978,29 @@ function toggleVenueGroup(key: string): void {
   applyVenueGroupState(key)
 }
 
-function buildVenueGroupHeader(
-  location: string,
-  groupItems: EventItem[],
-  key: string,
-): HTMLTableRowElement {
+type GroupHeaderOptions = {
+  key: string
+  /** Bold headline, with the muted address after it when there is one. */
+  name: string
+  address?: string
+  /** What a screen reader calls the group. */
+  ariaName: string
+  groupItems: EventItem[]
+  /** Second line: what's inside, with any shared title prefix as a chip. */
+  summary: { prefix: string; suffixes: string[] }
+}
+
+// One collapsible header row for a set of event rows: a venue's events on a
+// day, or today's events that have already started.
+function buildGroupHeader(options: GroupHeaderOptions): HTMLTableRowElement {
+  const { key, name, address, ariaName, groupItems, summary } = options
   const tr = document.createElement("tr")
   tr.className = "venue-group-header"
   tr.tabIndex = 0
   tr.setAttribute("role", "button")
   tr.setAttribute(
     "aria-label",
-    `${location}: ${groupItems.length} events. Click to expand.`,
+    `${ariaName}: ${groupItems.length} events. Click to expand.`,
   )
 
   const td = document.createElement("td")
@@ -993,7 +1015,6 @@ function buildVenueGroupHeader(
   chevron.textContent = "▶"
   headline.appendChild(chevron)
 
-  const { name, address } = splitVenueLocation(location)
   const nameEl = document.createElement("span")
   nameEl.className = "venue-group-name"
   nameEl.textContent = name
@@ -1023,7 +1044,6 @@ function buildVenueGroupHeader(
 
   // Salient-contents summary line: list distinctive parts of the event titles,
   // factoring out any common prefix into a small chip.
-  const summary = summarizeGroupTitles(groupItems)
   if (summary.suffixes.length > 0) {
     const summaryEl = document.createElement("div")
     summaryEl.className = "venue-group-summary"
@@ -1056,9 +1076,67 @@ function buildVenueGroupHeader(
   return tr
 }
 
+// Today's events that started a while ago, when there are enough of them to
+// be worth collapsing. Depends on the clock, so it's recomputed per render.
+function findEarlierToday(items: EventItem[]): EventItem[] {
+  const now = cityClock(cityUi.timeZone)
+  const earlier = items.filter((item) => isEarlierToday(item, now))
+  return earlier.length >= EARLIER_TODAY_THRESHOLD ? earlier : []
+}
+
+// Adds a group's header and child rows to the table and registers them so
+// the header can show and hide the children.
+function appendGroupRows(
+  header: HTMLTableRowElement,
+  key: string,
+  groupItems: EventItem[],
+  childClass?: string,
+): void {
+  rowsEl.appendChild(header)
+  const childRows: HTMLTableRowElement[] = []
+  groupItems.forEach((child, idx) => {
+    const childTr = buildEventRow(child)
+    childTr.classList.add("venue-group-child")
+    if (childClass) childTr.classList.add(childClass)
+    if (idx === groupItems.length - 1) {
+      childTr.classList.add("venue-group-child-last")
+    }
+    rowsEl.appendChild(childTr)
+    childRows.push(childTr)
+  })
+  venueGroupRefs.set(key, { header, children: childRows })
+  applyVenueGroupState(key)
+}
+
 function renderRows(items: EventItem[]): void {
   rowsEl.innerHTML = ""
   venueGroupRefs.clear()
+
+  // Today's already-started events collapse into one "Earlier today" group,
+  // so the day opens on what can still be attended. They leave the venue
+  // grouping below: a venue's count should only cover the rows shown with it.
+  const earlierItems = findEarlierToday(items)
+  const earlierSet = new Set(earlierItems)
+  renderedEarlierCount = earlierItems.length
+  const earlierDate = earlierItems[0]?.date ?? ""
+  let earlierEmitted = false
+  const emitEarlierGroup = () => {
+    earlierEmitted = true
+    const titles = earlierItems.map((item) => item.title.trim())
+    const shown = titles.slice(0, EARLIER_TODAY_SUMMARY_TITLES)
+    if (titles.length > shown.length) {
+      shown.push(`+${titles.length - shown.length} more`)
+    }
+    const key = `earlier|${earlierDate}`
+    const header = buildGroupHeader({
+      key,
+      name: "Earlier today",
+      ariaName: "Earlier today",
+      groupItems: earlierItems,
+      summary: { prefix: "", suffixes: shown },
+    })
+    appendGroupRows(header, key, earlierItems, "earlier-today-child")
+  }
 
   // Pre-pass: count items per (date, location) to identify collapsible groups.
   // Grouping is suppressed while category-sort-within-day is active, since
@@ -1067,6 +1145,7 @@ function renderRows(items: EventItem[]): void {
   const groupSizes = new Map<string, EventItem[]>()
   if (!sortByCategoryWithinDay) {
     for (const item of items) {
+      if (earlierSet.has(item)) continue
       const k = venueGroupKey(item)
       if (!k) continue
       const arr = groupSizes.get(k) || []
@@ -1093,7 +1172,18 @@ function renderRows(items: EventItem[]): void {
       dayMarkerRow.appendChild(dayMarkerCell)
       rowsEl.appendChild(dayMarkerRow)
       lastDate = item.date
+      // Oldest-first, the group leads the day. Newest-first it closes the
+      // day instead (emitted after the loop, today being the last day shown).
+      if (
+        item.date === earlierDate &&
+        earlierItems.length > 0 &&
+        timeSortDir === "asc"
+      ) {
+        emitEarlierGroup()
+      }
     }
+
+    if (earlierSet.has(item)) continue
 
     const k = venueGroupKey(item)
     if (k && collapsibleGroups.has(k)) {
@@ -1101,25 +1191,21 @@ function renderRows(items: EventItem[]): void {
       // subsequent items of the same group since they're already rendered.
       if (emittedHeaders.has(k)) continue
       const groupItems = groupSizes.get(k)!
-      const header = buildVenueGroupHeader(item.location!, groupItems, k)
-      rowsEl.appendChild(header)
-      const childRows: HTMLTableRowElement[] = []
-      groupItems.forEach((child, idx) => {
-        const childTr = buildEventRow(child)
-        childTr.classList.add("venue-group-child")
-        if (idx === groupItems.length - 1) {
-          childTr.classList.add("venue-group-child-last")
-        }
-        rowsEl.appendChild(childTr)
-        childRows.push(childTr)
+      const header = buildGroupHeader({
+        key: k,
+        ...splitVenueLocation(item.location!),
+        ariaName: item.location!,
+        groupItems,
+        summary: summarizeGroupTitles(groupItems),
       })
-      venueGroupRefs.set(k, { header, children: childRows })
-      applyVenueGroupState(k)
+      appendGroupRows(header, k, groupItems)
       emittedHeaders.add(k)
     } else {
       rowsEl.appendChild(buildEventRow(item))
     }
   }
+
+  if (earlierItems.length > 0 && !earlierEmitted) emitEarlierGroup()
 }
 
 function updateLoadMoreUi(): void {
@@ -1253,6 +1339,22 @@ function applyFiltersChanged(): void {
     loadMapEvents()
   }
 }
+
+// "Earlier today" follows the clock. When a tab that was left open comes
+// back into view, regroup if more events have moved into it since.
+document.addEventListener("visibilitychange", () => {
+  if (
+    document.visibilityState !== "visible" ||
+    isLoading ||
+    currentItems.length === 0 ||
+    findEarlierToday(currentItems).length === renderedEarlierCount
+  ) {
+    return
+  }
+  const scrollTop = tableWrapEl?.scrollTop ?? 0
+  renderRows(sortItemsByCategoryWithinDay(currentItems))
+  tableWrapEl?.scrollTo({ top: scrollTop, left: 0, behavior: "auto" })
+})
 
 loadMoreBtn.addEventListener("click", () => {
   if (!hasMore) {

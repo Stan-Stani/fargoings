@@ -1082,6 +1082,10 @@
         tbody tr.venue-group-child .location-cell {
           display: none;
         }
+        /* "Earlier today" mixes venues, so its cards keep their location. */
+        tbody tr.venue-group-child.earlier-today-child .location-cell {
+          display: block;
+        }
         tbody tr.venue-group-child .datetime-day {
           display: none;
         }
