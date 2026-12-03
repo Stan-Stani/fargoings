@@ -727,39 +727,27 @@ function sortItemsByCategoryWithinDay(items: EventItem[]): EventItem[] {
 function buildEventRow(item: EventItem): HTMLTableRowElement {
   const tr = document.createElement("tr")
   tr.className = "event-row"
-  tr.tabIndex = 0
-  tr.setAttribute("role", "link")
-  tr.setAttribute("aria-label", `Open event: ${item.title}`)
 
-  const navigateToEvent = () => {
-    if (!isMobileCardLayoutActive()) {
+  // The title is the event's link in both layouts (keyboard, middle-click and
+  // copy-link all work). On mobile the rest of the card opens it too.
+  tr.addEventListener("click", (event: MouseEvent) => {
+    const targetElement = event.target as Element | null
+    if (targetElement?.closest("a") || !isMobileCardLayoutActive()) {
       return
     }
     window.open(item.url, "_blank", "noopener,noreferrer")
-  }
-
-  tr.addEventListener("click", (event: MouseEvent) => {
-    const targetElement = event.target as Element | null
-    if (targetElement?.closest("a")) {
-      return
-    }
-    navigateToEvent()
-  })
-
-  tr.addEventListener("keydown", (event: KeyboardEvent) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault()
-      navigateToEvent()
-    }
   })
 
   const titleTd = document.createElement("td")
   titleTd.setAttribute("data-label", "Title")
   titleTd.className = "title-cell"
-  const titleText = document.createElement("span")
-  titleText.className = "event-title"
-  titleText.textContent = item.title
-  titleTd.appendChild(titleText)
+  const titleLink = document.createElement("a")
+  titleLink.className = "event-title"
+  titleLink.href = item.url
+  titleLink.target = "_blank"
+  titleLink.rel = "noreferrer noopener"
+  titleLink.textContent = item.title
+  titleTd.appendChild(titleLink)
 
   // A multi-day run: one row stands in for all of it. Without an end date the
   // run reaches past what the source has told us about.

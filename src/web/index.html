@@ -652,6 +652,12 @@
       }
       .event-title {
         font-weight: 600;
+        color: inherit;
+        text-decoration: none;
+      }
+      .event-title:hover {
+        text-decoration: underline;
+        text-underline-offset: 2px;
       }
       .location-link {
         color: inherit;
@@ -894,9 +900,13 @@
           padding: 10px;
           box-shadow: 0 2px 8px var(--border-soft);
         }
-        tbody tr.event-row:focus-visible {
+        /* The title link is the card's focus target; ring the whole card. */
+        tbody tr.event-row:has(.event-title:focus-visible) {
           outline: 2px solid var(--text);
           outline-offset: 1px;
+        }
+        tbody tr.event-row .event-title:focus-visible {
+          outline: none;
         }
         tbody tr td {
           display: block;
