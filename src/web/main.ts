@@ -6,6 +6,7 @@ import { createElement, Moon, SlidersHorizontal, Sun, SunMoon, X } from "lucide"
 import { decode } from "he"
 import { LOCATION_SEE_LINK } from "../enrichment/venues"
 import { cityClock, isEarlierToday } from "./earlier-today"
+import { findMultiVenueGroups } from "./title-groups"
 
 type EventItem = {
   title: string
@@ -1138,6 +1139,16 @@ function renderRows(items: EventItem[]): void {
     appendGroupRows(header, key, earlierItems, "earlier-today-child")
   }
 
+  // One program at several venues on a day collapses under its title. Those
+  // rows leave the venue grouping below, like the earlier-today ones.
+  const titleGroupOf = new Map<EventItem, string>()
+  const titleGroups = sortByCategoryWithinDay
+    ? new Map<string, EventItem[]>()
+    : findMultiVenueGroups(items.filter((item) => !earlierSet.has(item)))
+  for (const [k, groupItems] of titleGroups) {
+    for (const item of groupItems) titleGroupOf.set(item, k)
+  }
+
   // Pre-pass: count items per (date, location) to identify collapsible groups.
   // Grouping is suppressed while category-sort-within-day is active, since
   // that mode breaks adjacency expectations and the collapse benefit is
@@ -1145,7 +1156,7 @@ function renderRows(items: EventItem[]): void {
   const groupSizes = new Map<string, EventItem[]>()
   if (!sortByCategoryWithinDay) {
     for (const item of items) {
-      if (earlierSet.has(item)) continue
+      if (earlierSet.has(item) || titleGroupOf.has(item)) continue
       const k = venueGroupKey(item)
       if (!k) continue
       const arr = groupSizes.get(k) || []
@@ -1184,6 +1195,25 @@ function renderRows(items: EventItem[]): void {
     }
 
     if (earlierSet.has(item)) continue
+
+    const titleKey = titleGroupOf.get(item)
+    if (titleKey) {
+      if (emittedHeaders.has(titleKey)) continue
+      const groupItems = titleGroups.get(titleKey)!
+      const venues = groupItems.map((child) =>
+        child.location ? splitVenueLocation(child.location).name : "Location TBA",
+      )
+      const header = buildGroupHeader({
+        key: titleKey,
+        name: item.title,
+        ariaName: `${item.title}, at ${groupItems.length} locations`,
+        groupItems,
+        summary: { prefix: "", suffixes: venues },
+      })
+      appendGroupRows(header, titleKey, groupItems)
+      emittedHeaders.add(titleKey)
+      continue
+    }
 
     const k = venueGroupKey(item)
     if (k && collapsibleGroups.has(k)) {
