@@ -103,6 +103,33 @@ test("a merged row's tags carry over to a survivor with none", () => {
   db.close()
 })
 
+test("a kept row without coordinates takes its dropped duplicate's", () => {
+  const db = new EventDatabase(":memory:")
+  const dropped = event({ title: "Holiday Lights Parade", latitude: 46.878, longitude: -96.787 })
+  const kept = event({ title: "Holiday Lights Parade", source: "downtownfargo.com" })
+  const pinned = event({ title: "Already Pinned", source: "downtownfargo.com", latitude: 46.9, longitude: -96.8 })
+  const otherDrop = event({ title: "Already Pinned", latitude: 1, longitude: 2 })
+  for (const row of [dropped, kept, pinned, otherDrop]) db.insertEvent(row)
+  for (const [gone, stays] of [[dropped, kept], [otherDrop, pinned]]) {
+    db.insertMatch({
+      eventId1: gone.eventId,
+      eventId2: stays.eventId,
+      score: 0.7,
+      confidence: "medium",
+      reasons: [],
+    })
+  }
+  db.rebuildDisplayEvents()
+  const byTitle = new Map(allRows(db).map((row) => [row.title, row]))
+  assert.equal(byTitle.size, 2)
+  assert.equal(byTitle.get("Holiday Lights Parade")?.eventId, kept.eventId)
+  assert.equal(byTitle.get("Holiday Lights Parade")?.latitude, 46.878)
+  assert.equal(byTitle.get("Holiday Lights Parade")?.longitude, -96.787)
+  // A row with its own coordinates keeps them.
+  assert.equal(byTitle.get("Already Pinned")?.latitude, 46.9)
+  db.close()
+})
+
 const onDays = (title: string, offsets: number[], extra = {}) =>
   offsets.map((offset) => {
     const date = dayFromToday(offset)

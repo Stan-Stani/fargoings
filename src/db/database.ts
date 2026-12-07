@@ -1024,6 +1024,7 @@ export class EventDatabase {
       `,
         )
         .run({ today: todayInFargo })
+      this.borrowMatchedCoordinates()
       const held = this.holdStaleEvents()
       this.populateDisplayCategories()
       this.tagRecurringSeries()
@@ -1033,6 +1034,36 @@ export class EventDatabase {
     })
 
     return transaction()
+  }
+
+  /**
+   * Give a kept row with no coordinates those of a duplicate dropped in its
+   * favor, so it still gets a map pin. Dedup keeps the higher-priority
+   * source, which isn't always the one that geocoded the venue (Downtown
+   * Fargo's listing of an event fargomoorhead.org pinned exactly).
+   */
+  private borrowMatchedCoordinates(): void {
+    this.db.exec(`
+      UPDATE display_events SET (latitude, longitude) = (
+        SELECT e1.latitude, e1.longitude
+        FROM event_matches m
+        JOIN events e1 ON e1.eventId = m.eventId1
+        WHERE m.eventId2 = display_events.eventId
+          AND m.confidence IN ('high', 'medium')
+          AND e1.latitude IS NOT NULL AND e1.longitude IS NOT NULL
+        ORDER BY m.score DESC, m.id DESC
+        LIMIT 1
+      )
+      WHERE (latitude IS NULL OR longitude IS NULL)
+        AND EXISTS (
+          SELECT 1
+          FROM event_matches m
+          JOIN events e1 ON e1.eventId = m.eventId1
+          WHERE m.eventId2 = display_events.eventId
+            AND m.confidence IN ('high', 'medium')
+            AND e1.latitude IS NOT NULL AND e1.longitude IS NOT NULL
+        )
+    `)
   }
 
   /**
